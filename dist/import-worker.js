@@ -1,4 +1,4 @@
-import {loadFiles} from './read.mjs';
+import {loadFiles} from './read.mjs?v=3';
 self.onmessage=async ({data})=>{
   try{
     const books=await loadFiles(data,i=>postMessage({i}));

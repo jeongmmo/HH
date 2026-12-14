@@ -108,3 +108,62 @@ test('workbook slots handle a reversed pair, single replacements and downloaded 
   assert.throws(()=>assignFiles(empty,[info,bb,other]));
   assert.deepEqual(empty,[null,null]);
 });
+
+import {canLoad} from './dist/picker.js';
+import {loadFiles} from './dist/read.mjs';
+import {availableSelection,prepareData} from './dist/model.js';
+
+test('one DailyRate file is sufficient, D alone cannot supply the primary calendar',async()=>{
+  const info={name:'data_info (2).xlsx',size:4096},bb={name:'data_bb.xlsx',size:8192};
+  assert.equal(canLoad(assignFiles([null,null],[info])),true);
+  assert.equal(canLoad(assignFiles([null,null],[bb])),false);
+  assert.equal(canLoad([info,bb]),true);
+  assert.equal(canLoad([]),false);
+  await assert.rejects(loadFiles([null,bb]),/data_info/);
+  assert.throws(()=>buildIndex([null,fixture()[1]]), /DailyRate/);
+});
+
+function populated(){
+  const books=fixture();
+  for(const book of books)for(const col of Object.keys(book.columns)){
+    book.columns[col]=days.map((_,i)=>10+i*i);
+  }
+  return books;
+}
+test('single workbook includes every primary history, spread and curve, with no D placeholders',()=>{
+  const [info,bb]=populated();
+  const only=prepareData([info]).index,both=prepareData([info,bb]).index;
+  assert.equal(Object.keys(only).length,130);
+  assert.equal(Object.keys(both).length,157);
+  const rows=snapshot(only,days.at(-1));
+  assert.equal(rows.bGG,undefined);
+  assert.equal(rows['M-I'].v,0);
+  for(const id of ids){
+    assert.equal(Object.hasOwn(rows,id),meta[id].file===0);
+    if(meta[id].file===0) assert.deepEqual(only[id],both[id]);
+  }
+  for(const id of Object.values(curves).join(' ').split(' '))assert.ok(only[id]);
+  const keys=availableSelection(only,['IO','bGG','AL'],['I','V'],2);
+  assert.deepEqual(keys,['IO','AL']);
+  assert.equal(corr(only,keys,days.at(-1),5).n,5);
+  assert.deepEqual(availableSelection(only,['bGG'],['IO','IM']),['IO','IM']);
+  assert.deepEqual(availableSelection(only,['bGG','I'],['I','AL','bFK'],2),['I','AL']);
+});
+
+test('an info-only update can keep a dated secondary source or clear it explicitly',()=>{
+  const previous=populated();
+  const [fresh,other]=populated();
+  previous[1].columns.GG[6]=null;
+  fresh.columns.IO[6]=100;
+  const kept=prepareData([fresh],previous,true);
+  const result=snapshot(kept.index,days.at(-1));
+  assert.equal(result.IO.v,100);
+  assert.equal(result.bGG.t,days[5]);
+  assert.equal(kept.books[1],previous[1]);
+  assert.equal(prepareData([fresh],previous,false).index.bGG,undefined);
+  assert.equal(prepareData([fresh,other],previous,true).books[1],other);
+  assert.equal(prepareData([fresh],undefined,true).books.length,1);
+  fresh.columns.IO.fill(null);
+  assert.throws(()=>prepareData([fresh],previous,true),/KOSPI/);
+  assert.ok(prepareData(previous).index.IO.days.length);
+});

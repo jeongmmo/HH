@@ -186,9 +186,12 @@ export function validValue(id,day,v){
   return true;
 }
 export function buildIndex(books){
+  if(!books[0]?.dates?.length)throw Error('data_info.xlsx의 DailyRate 시트가 필요합니다.');
   const series={};
   for(const id of ids){
-    const {file,col,pair}=meta[id], {dates,columns}=books[file];
+    const {file,col,pair}=meta[id];
+    if(!books[file])continue;
+    const {dates,columns}=books[file];
     let values=columns[col];
     if(pair){
       const [a,b]=pair;
@@ -212,7 +215,7 @@ export function at(days,date){
 }
 export function snapshot(series,date){
   const out={};
-  for(const id of ids){
+  for(const id of Object.keys(series)){
     const {days,nums}=series[id],k=at(days,date),v=nums[k],t=days[k];
     const row={id,k,t,v};
     for(const d of [1,5,21,63,252])row[d]=delta(id,v,nums[k-d]);
@@ -256,4 +259,22 @@ export function corr(series,keys,date,n){
   }
   const changes=keys.map((id,j)=>rows.map(r=>r.d[j]));
   return {start:rows.at(-1)?.from,end:rows[0]?.to,n:rows.length,matrix:changes.map(x=>changes.map(y=>pearson(x,y)))};
+}
+
+// Never replace the current dataset until the complete new selection has passed validation.
+export function prepareData(incoming,previous=[],retainBB=false){
+  const bb=incoming[1]??(retainBB?previous?.[1]:null);
+  const books=bb?[incoming[0],bb]:[incoming[0]];
+  const index=buildIndex(books);
+  const required=['IO','IM','V','I','AL'];
+  if(bb)required.push('bGG');
+  for(const id of required){
+    if(!index[id]?.days.length)throw Error(names[meta[id].file]+'에 '+meta[id].name+' 값이 없습니다. 엑셀에서 계산한 뒤 저장하세요.');
+  }
+  return {books,index};
+}
+export function availableSelection(index,selected,fallback,min=1){
+  const keep=id=>Object.hasOwn(index,id);
+  const current=selected.filter(keep);
+  return current.length>=min?current:fallback.filter(keep);
 }

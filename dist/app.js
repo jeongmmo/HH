@@ -1,5 +1,5 @@
-import {pickerMarkup,setupPicker} from './picker.js';
-import {names,sheets,meta,ids,major,curves,terms,isRate,delta,buildIndex,at,snapshot,align,corr} from './model.js';
+import {pickerMarkup,setupPicker} from './picker.js?v=3';
+import {names,sheets,meta,ids as catalog,major,curves,terms,isRate,delta,prepareData,availableSelection,at,snapshot,align,corr} from './model.js?v=3';
 import {$,$$,dateLabel as dl,fmt,signed,tone,icon,colors,flag,spark,saveCSV} from './ui.js?v=2';
 import {draw} from './charts.js';
 
@@ -9,12 +9,14 @@ const getRoute=()=>Object.hasOwn(routes,location.hash.slice(1))?location.hash.sl
 const groups=['주요','금리','외환','크레딧','주식','변동성','원자재','스프레드','스왑','채권지수','전체'];
 const periods=['1M','3M','6M','1Y','3Y','전체'];
 const def=['IO','IM','V'], rateDef=['I','M','AL'];
-let books,series,rows,last,first,day,source='엑셀',worker,noticeTimer;
+const primaryCount=catalog.filter(id=>meta[id].file===0).length;
+let ids=[],books,series,rows,last,first,day,source='엑셀',worker,noticeTimer;
 let page=getRoute(),filter='주요',order='',dir=1,query='',selection='detail',dialogKind='';
 let chosen=def.slice(),rateKeys=rateDef.slice(),period='6M',mode='base',rateMode='raw',wide='',curveLag=0;
-let countries=['한국','미국','일본','독일'],corrN=63,corrKeys=['I','AL','V','W','IO','IM','IJ','bGG'];
+const defaultCorr=['I','AL','V','W','IO','IM','IJ','bGG'];
+let countries=['한국','미국','일본','독일'],corrN=63,corrKeys=defaultCorr.slice(),customCorr=false;
 let favorites=[];
-try {favorites=[...new Set(JSON.parse(localStorage.getItem('hh-favs')||'[]').filter(k=>ids.includes(k)))];}catch{}
+try {favorites=[...new Set(JSON.parse(localStorage.getItem('hh-favs')||'[]').filter(k=>catalog.includes(k)))];}catch{}
 let view,curve,correlation,detailId,detailPeriod='1Y',hiddenKeys=new Set();
 const act=(action,label,cls='',extra='')=>`<button class="${cls}" data-act="${action}" ${extra}>${label}</button>`;
 const ico=(action,k,title,extra='')=>act(action,icon(k), 'icon-btn', `title="${title}" aria-label="${title}" ${extra}`);
@@ -24,6 +26,7 @@ const activeMode=()=>page==='rates'?rateMode:mode;
 function setMode(v){if(page==='rates')rateMode=v;else mode=v;}
 function setKeys(list){if(page==='rates')rateKeys=list;else chosen=list;hiddenKeys.clear();}
 const isFav=id=>favorites.includes(id);
+const available=id=>Object.hasOwn(series,id);
 const star=id=>act('star',icon('star',17),'icon-btn star'+(isFav(id)?' saved':''),`data-id="${id}" aria-label="${meta[id].name} 관심 지표 ${isFav(id)?'해제':'추가'}" aria-pressed="${isFav(id)}"`);
 const du=id=>isRate(id)?'bp':'%';
 const digits=id=>meta[id].unit==='bp'&&meta[id].dp===3?3:isRate(id)&&meta[id].dp<3?0:2;
@@ -110,7 +113,7 @@ function yieldView(){
 }
 function ordered(){
   let selected=page==='favorites'?favorites.slice():filter==='주요'?(page==='rates'?'I M P AH AL AN M-I AL-AH AL-M I-Q GQ-I DP-I'.split(' '):major.slice()):ids.filter(id=>filter==='전체'||meta[id].group===filter);
-  selected=selected.filter(id=>matches(id,query));
+  selected=selected.filter(id=>available(id)&&matches(id,query));
   if(order)selected.sort((a,b)=>{
     const value=id=>order==='name'?meta[id].name:rows[id][order];
     const x=value(a),y=value(b);
@@ -120,11 +123,13 @@ function ordered(){
 }
 function table(){
   let opts=page==='rates'?['주요','금리','스프레드','크레딧','스왑','채권지수']:groups;
+  opts=opts.filter(g=>g==='주요'||g==='전체'||ids.some(id=>meta[id].group===g));
   return `<section class="panel table-panel">
     <div class="tabs"><h2>${page==='favorites'?'내 관심 지표':'시장 지표'}</h2>
     ${page==='favorites'?act('watch',icon('plus',15)+'관심 지표 추가','add'):`<div class="filters">${opts.map(v=>act('filter',v,filter===v?'active':'',`data-g="${v}" aria-pressed="${v===filter}"`)).join('')}</div>`}
     <label class="subsearch">${icon('search',16)}<input type="search" id="query" placeholder="목록 검색" aria-label="목록 검색"></label>
     </div><div id="grid"></div>
+    ${page==='favorites'&&favorites.some(id=>!available(id))?'<div class="note">data_bb 전용 관심 지표는 해당 파일을 불러오면 다시 표시됩니다.</div>':''}
     <div class="note">1일·5일·21일은 각 지표의 유효 관측 횟수 기준입니다. 금리와 스프레드 변화는 bp, 그 외는 %로 표시합니다.</div>
   </section>`;
 }
@@ -141,7 +146,7 @@ function renderTable(){
       ${[1,5,21,'ytd'].map(j=>`<td title="${dl(s.days[j==='ytd'&&r.t?at(s.days,(+r.t.slice(0,4)-1)+'-12-31'):k-j])} 대비">${change(id,r[j])}</td>`).join('')}
       <td><div class="smallspark">${spark(pts,'r'+id,pts.at(-1)>=pts[0]?'#ec4b5c':'#3578e8')}</div></td>
       <td class="obs ${r.t!==day?'stale':''}">${dl(r.t)}</td></tr>`;
-    }).join('')}</tbody></table></div>${list.length?'':`<div class="empty">${page==='favorites'&&!favorites.length?'별표를 누르면 관심 지표가 여기에 표시됩니다.':'목록에서 일치하는 지표를 찾지 못했습니다.'}${act('search','전체 지표 검색','secondary')}</div>`}`;
+    }).join('')}</tbody></table></div>${list.length?'':`<div class="empty">${page==='favorites'&&!favorites.some(available)?'별표를 누르면 관심 지표가 여기에 표시됩니다.':'목록에서 일치하는 지표를 찾지 못했습니다.'}${act('search','전체 지표 검색','secondary')}</div>`}`;
 }
 function matrix(){
   const c=correlation=corr(series,corrKeys,day,corrN);
@@ -163,7 +168,7 @@ function render(){
   $$('nav a').forEach(a=>{if(a.hash==='#'+page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
   document.body.classList.toggle('locked',!!wide);
   app.innerHTML=top()+(page==='correlation'?matrix():page==='favorites'?table():cards()+`<div class="graphs">${timeView()}${yieldView()}</div>`+table())+
-    `<footer><span>HH Markets</span>${act('about',icon('info',15)+'자료 및 산출 기준','plain')}<span>${source} 데이터 · ${dl(last)}</span></footer>`;
+    `<footer><span>HH Markets</span>${act('about',icon('info',15)+'자료 및 산출 기준','plain')}<span>${ids.length}개 지표 · data_info ${dl(last)}${books[1]?` · data_bb ${dl(books[1].dates.at(-1))}`:""}</span></footer>`;
   if($('#query'))$('#query').value=query;
   renderTable();plot();
 }
@@ -174,10 +179,15 @@ function setDay(d){
   if(d!==day)warn('관측일이 있는 '+dl(day)+' 기준으로 표시합니다.');
   rows=snapshot(series,day);render();
 }
-function useData(data){
-  const index=buildIndex(data);
-  if(['IO','IM','V','I','AL','bGG'].some(k=>!index[k].days.length))throw Error('필수 지표가 비어 있습니다. 파일에 저장된 수치를 확인하세요.');
-  books=data;series=index;
+function useData(data,retainBB){
+  const next=prepareData(data,books,retainBB);
+  books=next.books;series=next.index;ids=Object.keys(series);
+  chosen=availableSelection(series,chosen,def);
+  rateKeys=availableSelection(series,rateKeys,rateDef);
+  corrKeys=availableSelection(series,customCorr?corrKeys:defaultCorr,defaultCorr,2);
+  hiddenKeys.clear();
+  if(!['주요','전체'].includes(filter)&&!ids.some(id=>meta[id].group===filter))filter='주요';
+  query='';
   document.body.classList.remove('unloaded');
   $('.dataBtn').innerHTML=icon('db')+'<span>데이터</span>';
   $('.dataBtn').setAttribute('aria-label','데이터 관리');
@@ -194,7 +204,7 @@ function about(){
   dialog(books?'데이터 관리':'자료 및 산출 기준',`<div class="content">
     ${books?`<h3>${source} 데이터 · ${ids.length}개 지표</h3>${books.map((b,i)=>`<div class="source"><b>${names[i]} <small>${sheets[i]}</small></b><span>${dl(b.dates[0])} – ${dl(b.dates.at(-1))}</span></div>`).join('')}
     <p>엑셀에 저장된 일별 관측값입니다. 실시간 시세나 Drive의 수정 사항은 자동으로 반영되지 않습니다.</p>`:''}
-    ${books?pickerMarkup():'<h3>엑셀 파일 준비</h3><p>data_info.xlsx의 DailyRate 시트와 data_bb.xlsx의 D 시트를 사용합니다. 각 시트 7행의 지표명과 열 순서를 유지하고, 10행부터 A열의 날짜를 오름차순으로 저장하세요. 엑셀에서 계산한 수식의 결과값이 필요합니다.</p>'}
+    ${books?pickerMarkup(books[1]?dl(books[1].dates.at(-1)):""):'<h3>엑셀 파일 준비</h3><p>data_info.xlsx의 DailyRate 시트만으로 열 수 있습니다. WTI·CDS·선도 IRS 등은 data_bb.xlsx의 D 시트를 추가하면 표시됩니다. 각 시트 7행의 지표명과 열 순서를 유지하고, 10행부터 A열의 날짜를 오름차순으로 저장하세요. 엑셀에서 계산한 수식의 결과값이 필요합니다.</p>'}
     <details ${books?'':'open'}><summary>자료 및 산출 기준</summary>
     <p>기준일은 DailyRate의 날짜입니다. 지표별로 기준일 이하의 마지막 유효값을 사용하며 표에 실제 관측일을 표시합니다. 장기 휴장·공표 시차와 원본에 반복 기재된 값은 구분할 수 없습니다. 비어 있는 날짜를 임의로 채우지 않습니다.</p>
     <p>카드는 직전 유효 관측 대비 변화와 최근 42개 관측을 보여 줍니다. 연초 이후 변화는 마지막 관측연도의 전년 말 최종값 대비입니다. 금리는 % 단위의 차이에 100을 곱하고, bp 단위 스프레드는 그대로 차감합니다. 그 외는 단순 등락률이며 이전 값이 0 이하면 표시하지 않습니다.</p>
@@ -204,16 +214,17 @@ function about(){
     </div>`,'info');
   if(books)setupPicker(modal,importData,true);
 }
-function importData(files,progress){
+function importData(files,progress,retainBB){
   return new Promise((resolve,reject)=>{
     function stop(){worker?.terminate();worker=null;}
     const fail=message=>{stop();reject(Error(message));};
-    worker=new Worker(new URL('./import-worker.js',import.meta.url),{type:'module'});
+    worker=new Worker(new URL('./import-worker.js?v=3',import.meta.url),{type:'module'});
     worker.onmessage=({data})=>{
       if(data.error)return fail(data.error);
       if(!data.books){progress(data.i);return;}
       try{
-        stop();useData(data.books);
+        stop();useData(data.books,retainBB);
+        if(retainBB)warn('data_info 갱신 완료 · data_bb는 '+dl(books[1].dates.at(-1))+'까지 유지됩니다.');
         if(modal.open)modal.close();
         window.scrollTo(0,0);
         resolve();
@@ -249,7 +260,7 @@ let pending=[],maxPicked=5;
 function choose(action){
   selection=action;
   const title={search:'지표 검색',compare:'비교 지표 설정',corrEdit:'상관관계 지표 설정',countries:'표시 국가 선택',watch:'관심 지표 설정'}[action];
-  pending=({compare:keys(),corrEdit:corrKeys,countries,watch:favorites}[action]||[]).slice();
+  pending=({compare:keys(),corrEdit:corrKeys,countries,watch:favorites.filter(available)}[action]||[]).slice();
   maxPicked={compare:5,corrEdit:10,countries:6,watch:ids.length}[action]||1;
   const editable=action!=='search';
   dialog(title,`<div class="content">${action!=='countries'?`<label class="find">${icon('search')}<input id="find" placeholder="지표명 또는 티커 검색" type="search" aria-label="전체 지표 검색"></label>`:''}
@@ -259,7 +270,7 @@ function choose(action){
 }
 function results(){
   const term=$('#find')?.value||'', edit=selection!=='search',isCountry=selection==='countries';
-  const list=isCountry?Object.keys(curves):[...new Set([...pending,...favorites,...major,...ids])].filter(id=>matches(id,term));
+  const list=isCountry?Object.keys(curves):[...new Set([...pending,...favorites,...major,...ids])].filter(id=>available(id)&&matches(id,term));
   const name=id=>isCountry?id:meta[id].name;
   if(edit){
     $('#picks').innerHTML=pending.map(id=>act('pick',name(id)+icon('close',13),'chip',`data-id="${id}"`)).join('');
@@ -284,8 +295,8 @@ function apply(){
     if(!same)setMode('base');else if(pending.length===1||pending.every(isRate))setMode('raw');
   }
   if(selection==='countries')countries=pending;
-  if(selection==='corrEdit')corrKeys=pending;
-  if(selection==='watch'){favorites=pending;remember();}
+  if(selection==='corrEdit'){corrKeys=pending;customCorr=true;}
+  if(selection==='watch'){favorites=[...pending,...favorites.filter(id=>!available(id))];remember();}
   modal.close();render();
 }
 function csv(type){
@@ -393,7 +404,7 @@ function start(){
   app.innerHTML=`<div class="welcome">
     <div class="welcome-head">
       <h1>금융시장 대시보드</h1>
-      <p>금리, 환율, 주식 등 157개 지표와 6개국 국채 수익률 곡선을 비교하세요.</p>
+      <p>data_info.xlsx 하나로 ${primaryCount}개 지표와 6개국 국채 수익률 곡선을 비교하세요.</p>
     </div>
     <div class="panel entry">${pickerMarkup()}</div>
   </div>`;
