@@ -1,0 +1,14 @@
+# Inputs, cached observations and exports
+*.xlsx
+*.xls*
+*.csv
+*.zip
+*.tar*
+*.json.tmp
+markets.json
+input/
+data/
+.env*
+.openai/
+node_modules/
+.DS_Store
