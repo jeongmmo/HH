@@ -1,5 +1,6 @@
+import {pickerMarkup,setupPicker} from './picker.js';
 import {names,sheets,meta,ids,major,curves,terms,isRate,delta,buildIndex,at,snapshot,align,corr} from './model.js';
-import {$,$$,dateLabel as dl,fmt,signed,tone,icon,colors,flag,spark,saveCSV} from './ui.js';
+import {$,$$,dateLabel as dl,fmt,signed,tone,icon,colors,flag,spark,saveCSV} from './ui.js?v=2';
 import {draw} from './charts.js';
 
 const app=$('#app'),modal=$('#modal');
@@ -8,7 +9,7 @@ const getRoute=()=>Object.hasOwn(routes,location.hash.slice(1))?location.hash.sl
 const groups=['주요','금리','외환','크레딧','주식','변동성','원자재','스프레드','스왑','채권지수','전체'];
 const periods=['1M','3M','6M','1Y','3Y','전체'];
 const def=['IO','IM','V'], rateDef=['I','M','AL'];
-let books,series,rows,last,first,day,source='기본',worker,noticeTimer;
+let books,series,rows,last,first,day,source='엑셀',worker,noticeTimer;
 let page=getRoute(),filter='주요',order='',dir=1,query='',selection='detail',dialogKind='';
 let chosen=def.slice(),rateKeys=rateDef.slice(),period='6M',mode='base',rateMode='raw',wide='',curveLag=0;
 let countries=['한국','미국','일본','독일'],corrN=63,corrKeys=['I','AL','V','W','IO','IM','IJ','bGG'];
@@ -28,7 +29,7 @@ const du=id=>isRate(id)?'bp':'%';
 const digits=id=>meta[id].unit==='bp'&&meta[id].dp===3?3:isRate(id)&&meta[id].dp<3?0:2;
 const unit=id=>meta[id].unit;
 function change(id,n,triangle=false){
-  return n==null?'—':`<span class="${tone(n)}">${triangle&&tone(n)!=='flat'?'<small>'+(n>0?'▲':'▼')+'</small>':''}${triangle?fmt(Math.abs(n),digits(id)):signed(n,digits(id))}${du(id)}</span>`;
+  return n==null?'—':`<span class="${tone(n,digits(id))}">${triangle&&tone(n,digits(id))!=='flat'?'<small>'+(n>0?'▲':'▼')+'</small>':''}${triangle?fmt(Math.abs(n),digits(id)):signed(n,digits(id))}${du(id)}</span>`;
 }
 function warn(t){
   const el=$('#toast');el.innerText=t;el.classList.add('show');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el.classList.remove('show'),3000);
@@ -59,7 +60,7 @@ function cards(){
   return `<div class="cards">${cardIds.map(id=>{
     const {v,k,t,1:n}=rows[id],m=meta[id],s=series[id],list=s.nums.slice(Math.max(k-41,0),k+1);
     const flags=id==='V'?flag('us')+flag('kr'):flag(['IM','AL','AL-AH'].includes(id)?'us':'kr');
-    const color={rise:'#ed4054',fall:'#2572ec',flat:'#8994a4'}[tone(n)];
+    const color={rise:'#ed4054',fall:'#2572ec',flat:'#8994a4'}[tone(n,digits(id))];
     return act('detail',`<span class="kicker"><span class="flags">${flags}</span>${m.name}</span>
     <span class="value">${fmt(v,m.dp)}${isRate(id)&&v!=null?'<em>'+m.unit+'</em>':''}</span>
     <span class="movement">${change(id,n,true)}${t&&t!==day?'<small>'+dl(t).slice(5)+'</small>':''}</span><span class="mini">${spark(list,'k'+id,color)}</span>`,'kpi panel',`data-id="${id}" title="${m.name} · ${dl(t)} · 직전 관측 대비 · 최근 42개 관측값"`);
@@ -173,10 +174,13 @@ function setDay(d){
   if(d!==day)warn('관측일이 있는 '+dl(day)+' 기준으로 표시합니다.');
   rows=snapshot(series,day);render();
 }
-function useData(data,local=false){
+function useData(data){
   const index=buildIndex(data);
   if(['IO','IM','V','I','AL','bGG'].some(k=>!index[k].days.length))throw Error('필수 지표가 비어 있습니다. 파일에 저장된 수치를 확인하세요.');
-  books=data;series=index;source=local?'가져온':'기본';
+  books=data;series=index;
+  document.body.classList.remove('unloaded');
+  $('.dataBtn').innerHTML=icon('db')+'<span>데이터</span>';
+  $('.dataBtn').setAttribute('aria-label','데이터 관리');
   first=data[0].dates[0];last=data[0].dates.at(-1);
   setDay(last);
 }
@@ -187,38 +191,37 @@ function dialog(title,body,kind=''){
   if(!modal.open)modal.showModal();
 }
 function about(){
-  dialog('데이터 관리',`<div class="content">
+  dialog(books?'데이터 관리':'자료 및 산출 기준',`<div class="content">
     ${books?`<h3>${source} 데이터 · ${ids.length}개 지표</h3>${books.map((b,i)=>`<div class="source"><b>${names[i]} <small>${sheets[i]}</small></b><span>${dl(b.dates[0])} – ${dl(b.dates.at(-1))}</span></div>`).join('')}
     <p>엑셀에 저장된 일별 관측값입니다. 실시간 시세나 Drive의 수정 사항은 자동으로 반영되지 않습니다.</p>`:''}
-    <h3>내 파일 불러오기</h3><p>같은 양식의 두 파일을 선택하세요. 브라우저에서만 처리하며 새로고침하면 기본 데이터로 돌아갑니다.</p>
-    ${names.map((n,i)=>`<label class="upload">${n}<input id="f${i}" type="file" accept=".xlsx"></label>`).join('')}
-    <div id="msg" role="status"></div>
-    <div class="end">${source==='가져온'?act('restore','기본 데이터 복원','secondary'):''}${act('import',icon('upload')+'불러오기','primary')}</div>
-    <details><summary>자료 및 산출 기준</summary>
+    ${books?pickerMarkup():'<h3>엑셀 파일 준비</h3><p>data_info.xlsx의 DailyRate 시트와 data_bb.xlsx의 D 시트를 사용합니다. 각 시트 7행의 지표명과 열 순서를 유지하고, 10행부터 A열의 날짜를 오름차순으로 저장하세요. 엑셀에서 계산한 수식의 결과값이 필요합니다.</p>'}
+    <details ${books?'':'open'}><summary>자료 및 산출 기준</summary>
     <p>기준일은 DailyRate의 날짜입니다. 지표별로 기준일 이하의 마지막 유효값을 사용하며 표에 실제 관측일을 표시합니다. 장기 휴장·공표 시차와 원본에 반복 기재된 값은 구분할 수 없습니다. 비어 있는 날짜를 임의로 채우지 않습니다.</p>
     <p>카드는 직전 유효 관측 대비 변화와 최근 42개 관측을 보여 줍니다. 연초 이후 변화는 마지막 관측연도의 전년 말 최종값 대비입니다. 금리는 % 단위의 차이에 100을 곱하고, bp 단위 스프레드는 그대로 차감합니다. 그 외는 단순 등락률이며 이전 값이 0 이하면 표시하지 않습니다.</p>
     <p>국내 신용 스프레드는 같은 날 동일 만기 국고채 금리를 차감합니다. 스프레드별 차감 순서는 상세 화면에서 볼 수 있습니다. 달러/원은 중간값, 유로/달러는 원장의 USDEUR 열을 호가 수준에 맞춰 표시합니다.</p>
     <p>비교 차트는 공통 관측일만 사용합니다. 시작값 100은 첫 공통일의 각 값을 100으로 환산한 수준입니다. 가로축은 관측 순서이며, 곡선은 만기별 등간격입니다. 수익률 곡선은 기준일에 없는 만기를 비웁니다.</p>
     <p>오류·비숫자, 0 이하 환율, 국고 20·30년 및 한국 선도 IRS의 0을 제외합니다. 원장의 단위 이상으로 의심되는 달러/위안 2008.05.30 및 유로/원 2005.04.29의 극단값도 제외했습니다. 원본은 변경하지 않습니다.</p></details>
     </div>`,'info');
+  if(books)setupPicker(modal,importData,true);
 }
-function importData(){
-  const files=[$('#f0').files[0],$('#f1').files[0]],msg=$('#msg');
-  if(files.some(f=>!f)){msg.textContent='엑셀 파일 두 개를 모두 선택하세요.';return;}
-  const b=modal.querySelector('[data-act=import]');b.disabled=true;
-  const stop=()=>{worker?.terminate();worker=null;b.disabled=false;};
-  const fail=text=>{msg.textContent=text;stop();};
-  try{
-    msg.textContent='파일을 검사하고 있습니다.';
+function importData(files,progress){
+  return new Promise((resolve,reject)=>{
+    function stop(){worker?.terminate();worker=null;}
+    const fail=message=>{stop();reject(Error(message));};
     worker=new Worker(new URL('./import-worker.js',import.meta.url),{type:'module'});
     worker.onmessage=({data})=>{
       if(data.error)return fail(data.error);
-      if(!data.books){msg.textContent=names[data.i]+' 읽는 중…';return;}
-      try{useData(data.books,true);stop();modal.close();warn('가져온 데이터가 적용되었습니다.');}catch(e){fail(e.message);}
+      if(!data.books){progress(data.i);return;}
+      try{
+        stop();useData(data.books);
+        if(modal.open)modal.close();
+        window.scrollTo(0,0);
+        resolve();
+      }catch(e){fail(e.message);}
     };
     worker.onerror=()=>fail('이 브라우저에서 파일을 읽지 못했습니다. 최신 브라우저에서 다시 시도해 주세요.');
     worker.postMessage(files);
-  }catch(e){fail(e.message);}
+  });
 }
 function rangeOf(id){
   const s=series[id],end=rows[id].k+1,start=at(s.days,startDate(day,detailPeriod));
@@ -320,9 +323,8 @@ document.addEventListener('click',e=>{
   if(!el){const tr=e.target.closest('tr[data-id]');if(tr)detail(tr.dataset.id);return;}
   const {act:a,id,p,g,k}=el.dataset;
   if(a==='close')return modal.close();
-  if(a==='about'||!series&&a==='search')return about();
-  if(a==='import')return importData();
-  if(a==='restore')return location.reload();
+  if(a==='about'||!series&&a==='search'){if(!worker)about();return;}
+
   if(!series)return;
   if(a==='latest')return setDay(last);
   if(a==='export')return exportMenu();
@@ -387,14 +389,16 @@ window.addEventListener('hashchange',()=>{
 let frame;
 window.addEventListener('resize',()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(plot);});
 $$('[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
-async function start(){
-  try{
-    const response=await fetch(new URL('./markets.json',import.meta.url),{cache:'no-cache'});
-    if(!response.ok)throw Error('missing');
-    useData(await response.json());
-  }catch(e){
-    console.warn('Snapshot unavailable',e.message);
-    app.innerHTML=`<section class="panel empty intro"><h1>금융시장 대시보드</h1><p>기본 데이터가 없습니다. 두 엑셀 파일을 선택하면 이 브라우저에서 시장 지표를 계산합니다.</p>${act('about',icon('upload')+'엑셀 파일 불러오기','primary')}</section>`;
-  }
+function start(){
+  app.innerHTML=`<div class="welcome">
+    <div class="welcome-head">
+      <h1>금융시장 대시보드</h1>
+      <p>금리, 환율, 주식 등 157개 지표와 6개국 국채 수익률 곡선을 비교하세요.</p>
+    </div>
+    <div class="panel entry">${pickerMarkup()}</div>
+  </div>`;
+  setupPicker(app,importData);
 }
+window.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();});
+window.addEventListener('drop',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();});
 start();

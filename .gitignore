@@ -12,3 +12,5 @@ data/
 .openai/
 node_modules/
 .DS_Store
+*.key
+*.token

@@ -92,3 +92,19 @@ test('align levels before changes and end the sample at the requested date', () 
   assert.equal(pearson([3,3,3], [1,2,3]), null);
   assert.equal(pearson([0,1,2], [1,0,1]), 0);
 });
+
+import {assignFiles} from './dist/picker.js';
+
+test('workbook slots handle a reversed pair, single replacements and downloaded copies',()=>{
+  const info={name:'data_info (1).xlsx',size:12},bb={name:'DATA_BB.xlsx',size:22};
+  const other={name:'daily.xlsx',size:3};
+  const empty=[null,null];
+  assert.deepEqual(assignFiles(empty,[bb,info]),[info,bb]);
+  assert.deepEqual(assignFiles(empty,[other,info]),[info,other]);
+  assert.deepEqual(assignFiles([info,bb],[other],1),[info,other]);
+  assert.throws(()=>assignFiles(empty,[bb,bb]));
+  assert.throws(()=>assignFiles(empty,[{name:'data_info.csv',size:12}]));
+  assert.throws(()=>assignFiles(empty,[{name:'data_info.xlsx',size:0}]));
+  assert.throws(()=>assignFiles(empty,[info,bb,other]));
+  assert.deepEqual(empty,[null,null]);
+});

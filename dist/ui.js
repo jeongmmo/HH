@@ -1,4 +1,5 @@
 const icons={
+  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
   search:'<circle cx="10.5" cy="10.5" r="7.3"/><path d="m16 16 5 5"/>',
   db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/>',
   calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
@@ -28,7 +29,7 @@ const formatters={};
 export function fmt(n,d=2){
   return !Number.isFinite(n)?'—':(formatters[d]??=new Intl.NumberFormat('en-US',{maximumFractionDigits:d,minimumFractionDigits:d})).format(Math.abs(n)<.5*10**-d?0:n);
 }
-export const tone=n=>!Number.isFinite(n)||Math.abs(n)<.005?'flat':n>0?'rise':'fall';
+export const tone=(n,d=2)=>!Number.isFinite(n)||Math.abs(n)<.5*10**-d?'flat':n>0?'rise':'fall';
 export const signed=(n,d=2)=>Number.isFinite(n)?(n>0 && n>=.5*10**-d?'+':'')+fmt(n,d):'—';
 export const colors=['#245cf1','#00a68c','#8756df','#e49a13','#d44878','#344b71','#078dbd','#87962a'];
 export function spark(values,uid,color){
