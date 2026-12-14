@@ -1,0 +1,10 @@
+{
+  "name": "hh-markets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "snapshot": "node build.mjs",
+    "test": "node --test test.mjs"
+  },
+  "engines": {"node": ">=22"}
+}
